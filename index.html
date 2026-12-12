@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mirror State — optimistic sync demo</title>
+<meta name="description" content="In-browser simulation of the Mirror State optimistic-sync protocol: two clients, one authoritative server, simulated lag, conflict resolution.">
+<link rel="stylesheet" href="web/style.css">
+</head>
+<body>
+<header class="site-header">
+  <h1>Mirror State</h1>
+  <p class="tagline">The server mirrors client state so the UI never waits: edits apply
+  optimistically and instantly, the server stays authoritative, and reconciliation
+  confirms each op — or surfaces a conflict.</p>
+  <p class="honest-label"><strong>Honest label:</strong> this is an
+  <strong>in-browser simulation</strong> of the protocol. There is no live server;
+  Client A, the Server, and Client B all run in this page, with artificial lag
+  standing in for the network.</p>
+</header>
+
+<div id="loading" role="status" aria-live="polite">
+  <p>Loading simulation…</p>
+</div>
+
+<main id="app" aria-busy="true" hidden>
+  <section class="controls" aria-labelledby="controls-heading">
+    <h2 id="controls-heading">Network</h2>
+    <label for="lag-slider">Simulated one-way lag:
+      <output id="lag-value" for="lag-slider">800 ms</output>
+    </label>
+    <input type="range" id="lag-slider" min="0" max="2000" step="50" value="800"
+           aria-describedby="lag-help">
+    <p id="lag-help" class="help">Raise the lag, then edit the same key on both
+    clients before either op lands — the second one to reach the server conflicts.
+    Increments never conflict: they commute.</p>
+    <p id="status-text" role="status" aria-live="polite">Ready. Both clients are in sync with the server.</p>
+  </section>
+
+  <div id="conflict-area" aria-live="assertive"></div>
+
+  <div class="panels">
+    <section class="panel" id="panel-client-a" aria-labelledby="heading-client-a">
+      <h2 id="heading-client-a">Client A</h2>
+      <p class="panel-state" id="state-client-a"></p>
+      <p class="panel-meta" id="meta-client-a"></p>
+      <form class="edit-form" data-client="a">
+        <label>Title
+          <input type="text" name="title" value="Hello" autocomplete="off">
+        </label>
+        <button type="submit" data-set="title">Set title</button>
+        <label>Status
+          <select name="status">
+            <option value="draft">draft</option>
+            <option value="review">review</option>
+            <option value="published">published</option>
+          </select>
+        </label>
+        <button type="submit" data-set="status">Set status</button>
+        <button type="button" data-increment="count">Increment count (+1)</button>
+      </form>
+    </section>
+
+    <section class="panel panel-server" id="panel-server" aria-labelledby="heading-server">
+      <h2 id="heading-server">Server</h2>
+      <p class="panel-state" id="state-server"></p>
+      <p class="panel-meta" id="meta-server"></p>
+      <p class="help">Authoritative. Accepts an op unless its key changed on the
+      server after the client's base version. Increments always apply.</p>
+      <h3>Op log</h3>
+      <ol id="op-log" class="op-log"></ol>
+    </section>
+
+    <section class="panel" id="panel-client-b" aria-labelledby="heading-client-b">
+      <h2 id="heading-client-b">Client B</h2>
+      <p class="panel-state" id="state-client-b"></p>
+      <p class="panel-meta" id="meta-client-b"></p>
+      <form class="edit-form" data-client="b">
+        <label>Title
+          <input type="text" name="title" value="Hello" autocomplete="off">
+        </label>
+        <button type="submit" data-set="title">Set title</button>
+        <label>Status
+          <select name="status">
+            <option value="draft">draft</option>
+            <option value="review">review</option>
+            <option value="published">published</option>
+          </select>
+        </label>
+        <button type="submit" data-set="status">Set status</button>
+        <button type="button" data-increment="count">Increment count (+1)</button>
+      </form>
+    </section>
+  </div>
+
+  <section class="flight" aria-labelledby="flight-heading">
+    <h2 id="flight-heading">In flight</h2>
+    <div id="flight-lane" aria-hidden="true"></div>
+    <p id="flight-text" class="help">No packets in flight.</p>
+  </section>
+
+  <section class="how" aria-labelledby="how-heading">
+    <h2 id="how-heading">How to read this</h2>
+    <ul>
+      <li><strong>Optimistic:</strong> an edit shows on its client instantly, marked
+      “pending” until the server acknowledges it.</li>
+      <li><strong>Conflict:</strong> if the same key changed on the server after the
+      client's base version, the op is rejected and a banner offers
+      <em>server wins</em> or <em>client wins</em> (force-apply).</li>
+      <li><strong>Increment:</strong> count increments commute, so they never conflict —
+      try hammering both increment buttons at high lag.</li>
+      <li><strong>Sync:</strong> after each accepted op the other client receives the
+      new server state, keeping any of its own pending ops replayed on top.</li>
+    </ul>
+  </section>
+</main>
+
+<footer>
+  <p>Mirror State demo — in-browser simulation, zero external resources.</p>
+</footer>
+
+<script src="web/mirror.js"></script>
+</body>
+</html>
