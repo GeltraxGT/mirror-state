@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Mirror State CLI.
+
+Usage:
+    bin/mirror demo    scripted two-client lag/conflict narrative
+    bin/mirror bench   run bench/benchmark.py
+
+Unknown or missing command exits 2. The demo drives the real
+``mirror_state`` core; if the core is absent it fails loudly rather
+than narrating a fake run.
+"""
+
+import os
+import subprocess
+import sys
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+
+USAGE = "usage: mirror {demo|bench}"
+
+
+def _load_core():
+    try:
+        from mirror_state import MirrorClient, MirrorServer
+    except ImportError as exc:
+        print(
+            f"ERROR: mirror_state core is not importable ({exc}).\n"
+            "Merge Slice A (mirror_state/) first; refusing to fake a demo.",
+            file=sys.stderr,
+        )
+        return None
+    return MirrorClient, MirrorServer
+
+
+def demo():
+    core = _load_core()
+    if core is None:
+        return 1
+    MirrorClient, MirrorServer = core
+
+    print("Mirror State demo — two clients, one laggy link, one shared key")
+    print("=" * 66)
+    server = MirrorServer({"title": "Draft", "likes": 0})
+    alice = MirrorClient("alice", *server.snapshot())
+    bob = MirrorClient("bob", *server.snapshot())
+    print(f"Server starts at version {server.version}: {server.state}")
+    print("Alice and Bob both mirror it. The link has ~300 ms of lag.")
+
+    print("\n1) Alice renames the title. Her UI updates instantly —")
+    print("   no waiting for the server (perceived latency ~0 ms).")
+    alice_op = alice.apply_local("set", "title", "Alice's title")
+    print(f"   Alice sees: {alice.visible()}")
+    print(f"   Server still has: {server.state}  (op in flight)")
+
+    print("\n2) Before Alice's op lands, Bob — looking at the same old")
+    print("   snapshot — renames it too. His UI also updates instantly.")
+    bob_op = bob.apply_local("set", "title", "Bob's title")
+    print(f"   Bob sees: {bob.visible()}")
+
+    print("\n3) Meanwhile both tap 'like'. Increments commute, so these")
+    print("   can never conflict, however they interleave.")
+    alice_like = alice.apply_local("increment", "likes", 1)
+    bob_like = bob.apply_local("increment", "likes", 1)
+
+    print("\n4) The lag clears. Alice's ops arrive first and are accepted.")
+    for op in (alice_op, alice_like):
+        result = server.apply(op)
+        alice.on_result(result)
+        print(f"   {op.op_id} {op.kind} {op.key!r} -> {result.status} "
+              f"(server version {result.server_version})")
+    print(f"   Server: {server.state}")
+
+    print("\n5) Bob's ops arrive. His like is accepted (commutative),")
+    print("   but his title edit conflicts: 'title' changed on the")
+    print("   server after the snapshot Bob was editing.")
+    for op in (bob_op, bob_like):
+        result = server.apply(op)
+        bob.on_result(result)
+        print(f"   {op.op_id} {op.kind} {op.key!r} -> {result.status} "
+              f"(server version {result.server_version})")
+    for conflict in bob.conflicts:
+        print(f"   Conflict surfaced to Bob: key={conflict.key!r} "
+              f"mine={conflict.local_value!r} server={conflict.server_value!r}")
+    print(f"   Bob's visible state reverts on that key: {bob.visible()}")
+
+    print("\n6) Bob chooses 'keep mine'. Client-wins force-applies a")
+    print("   fresh op — an explicit override, never automatic.")
+    conflict = bob.conflicts[0]
+    result = bob.resolve_conflict(conflict.op_id, "client_wins", server=server)
+    print(f"   resolution -> {result.status} (server version {result.server_version})")
+
+    print("\n7) Everyone reconciles to the authoritative snapshot.")
+    state, version = server.snapshot()
+    alice.reconcile(state, version)
+    bob.reconcile(state, version)
+    print(f"   Server (v{version}): {state}")
+    print(f"   Alice sees: {alice.visible()}")
+    print(f"   Bob sees:   {bob.visible()}")
+    assert alice.visible() == bob.visible() == state
+    print("\nDone: instant optimistic UI, one honest conflict, no silent loss.")
+    return 0
+
+
+def bench():
+    script = os.path.join(REPO_ROOT, "bench", "benchmark.py")
+    return subprocess.call([sys.executable, script])
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if len(argv) != 1:
+        print(USAGE, file=sys.stderr)
+        return 2
+    command = argv[0]
+    if command == "demo":
+        return demo()
+    if command == "bench":
+        return bench()
+    print(f"unknown command: {command}\n{USAGE}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
